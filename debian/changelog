@@ -1,3 +1,13 @@
+clipstack (1.0.0-1) noble; urgency=medium
+
+  * Fix GNOME custom keybinding registration to use /usr/bin/clipstack --toggle
+    with <Alt>v default, idempotent updates, upgrade repair, and selective purge.
+  * Add Settings shortcut key-capture UI with GNOME conflict warnings,
+    Reset to default (Alt+V), and --set-shortcut / --reset-shortcut CLI flags.
+  * Prepare public v1.0.0 release with MIT LICENSE and .gitignore.
+
+ -- ClipStack Maintainers <maintainers@clipstack.local>  Fri, 18 Dec 2026 12:20:00 +0530
+
 clipstack (0.1.0-1) noble; urgency=medium
 
   * Initial release: GTK4/Libadwaita clipboard history daemon, popup UI,

@@ -4,5 +4,5 @@
   "description": "Event-driven Meta.Selection D-Bus bridge for ClipStack on GNOME Wayland.",
   "shell-version": ["42", "43", "44", "45", "46", "47", "48"],
   "version": 1,
-  "url": "https://github.com/clipstack/clipstack"
+  "url": "https://github.com/thekmr89/ClipStack"
 }

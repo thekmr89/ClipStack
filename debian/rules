@@ -6,6 +6,7 @@
 override_dh_auto_install:
 	install -d debian/clipstack/usr/lib/clipstack
 	cp -r src/clipstack debian/clipstack/usr/lib/clipstack/
+	find debian/clipstack/usr/lib/clipstack -type d -name __pycache__ -exec rm -rf {} +
 	install -d debian/clipstack/usr/bin
 	install -m 0755 scripts/clipstack-launcher debian/clipstack/usr/bin/clipstack
 	install -d debian/clipstack/usr/share/applications

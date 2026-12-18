@@ -1,6 +1,6 @@
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
 Upstream-Name: clipstack
-Source: https://github.com/clipstack/clipstack
+Source: https://github.com/thekmr89/ClipStack
 
 Files: *
 Copyright: 2026 ClipStack Maintainers
