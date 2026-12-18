@@ -3,17 +3,30 @@ set -e
 
 EXT_UUID="clipstack-bridge@clipstack.local"
 
+resolve_desktop_user() {
+    if [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != "root" ]; then
+        printf '%s\n' "$SUDO_USER"
+        return 0
+    fi
+    if [ -n "${PKEXEC_UID:-}" ] && [ "$PKEXEC_UID" != "0" ]; then
+        id -nu "$PKEXEC_UID" 2>/dev/null || true
+        return 0
+    fi
+    return 0
+}
+
 case "$1" in
     remove|upgrade|deconfigure)
-        if [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != "root" ]; then
-            USER_UID=$(id -u "$SUDO_USER" 2>/dev/null || true)
+        TARGET_USER=$(resolve_desktop_user)
+        if [ -n "$TARGET_USER" ] && [ "$TARGET_USER" != "root" ]; then
+            USER_UID=$(id -u "$TARGET_USER" 2>/dev/null || true)
             BUS_SOCK="/run/user/$USER_UID/bus"
             if [ -n "$USER_UID" ] && [ -S "$BUS_SOCK" ]; then
-                su -s /bin/sh "$SUDO_USER" -c \
-                    "DBUS_SESSION_BUS_ADDRESS=unix:path=$BUS_SOCK /usr/bin/clipstack --quit" >/dev/null 2>&1 || true
+                su -s /bin/sh "$TARGET_USER" -c \
+                    "XDG_RUNTIME_DIR=/run/user/$USER_UID DBUS_SESSION_BUS_ADDRESS=unix:path=$BUS_SOCK /usr/bin/clipstack --quit" >/dev/null 2>&1 || true
                 if [ "$1" = "remove" ] && command -v gnome-extensions >/dev/null 2>&1; then
-                    su -s /bin/sh "$SUDO_USER" -c \
-                        "DBUS_SESSION_BUS_ADDRESS=unix:path=$BUS_SOCK gnome-extensions disable $EXT_UUID" >/dev/null 2>&1 || true
+                    su -s /bin/sh "$TARGET_USER" -c \
+                        "XDG_RUNTIME_DIR=/run/user/$USER_UID DBUS_SESSION_BUS_ADDRESS=unix:path=$BUS_SOCK gnome-extensions disable $EXT_UUID" >/dev/null 2>&1 || true
                 fi
             fi
         fi

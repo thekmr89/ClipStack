@@ -5,6 +5,18 @@ EXT_UUID="clipstack-bridge@clipstack.local"
 EXT_SRC="/usr/share/clipstack/gnome-extension/$EXT_UUID"
 EXT_DST="/usr/share/gnome-shell/extensions/$EXT_UUID"
 
+resolve_desktop_user() {
+    if [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != "root" ]; then
+        printf '%s\n' "$SUDO_USER"
+        return 0
+    fi
+    if [ -n "${PKEXEC_UID:-}" ] && [ "$PKEXEC_UID" != "0" ]; then
+        id -nu "$PKEXEC_UID" 2>/dev/null || true
+        return 0
+    fi
+    return 0
+}
+
 case "$1" in
     configure)
         # Install matching GNOME Shell extension version (42-44 legacy vs 45+ ESM)
@@ -31,16 +43,23 @@ case "$1" in
             gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor >/dev/null 2>&1 || true
         fi
 
-        # If installed from a desktop user session via sudo, configure hotkey & extension now
-        if [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != "root" ]; then
-            USER_UID=$(id -u "$SUDO_USER" 2>/dev/null || true)
+        # If installed/upgraded from a desktop user session via sudo/pkexec, configure hotkey & restart service
+        TARGET_USER=$(resolve_desktop_user)
+        if [ -n "$TARGET_USER" ] && [ "$TARGET_USER" != "root" ]; then
+            USER_UID=$(id -u "$TARGET_USER" 2>/dev/null || true)
             BUS_SOCK="/run/user/$USER_UID/bus"
             if [ -n "$USER_UID" ] && [ -S "$BUS_SOCK" ]; then
-                su -s /bin/sh "$SUDO_USER" -c \
-                    "DBUS_SESSION_BUS_ADDRESS=unix:path=$BUS_SOCK /usr/bin/clipstack --setup-hotkey" >/dev/null 2>&1 || true
+                su -s /bin/sh "$TARGET_USER" -c \
+                    "XDG_RUNTIME_DIR=/run/user/$USER_UID DBUS_SESSION_BUS_ADDRESS=unix:path=$BUS_SOCK /usr/bin/clipstack --setup-hotkey" >/dev/null 2>&1 || true
                 if command -v gnome-extensions >/dev/null 2>&1; then
-                    su -s /bin/sh "$SUDO_USER" -c \
-                        "DBUS_SESSION_BUS_ADDRESS=unix:path=$BUS_SOCK gnome-extensions enable $EXT_UUID" >/dev/null 2>&1 || true
+                    su -s /bin/sh "$TARGET_USER" -c \
+                        "XDG_RUNTIME_DIR=/run/user/$USER_UID DBUS_SESSION_BUS_ADDRESS=unix:path=$BUS_SOCK gnome-extensions enable $EXT_UUID" >/dev/null 2>&1 || true
+                fi
+                if command -v systemctl >/dev/null 2>&1; then
+                    su -s /bin/sh "$TARGET_USER" -c \
+                        "XDG_RUNTIME_DIR=/run/user/$USER_UID DBUS_SESSION_BUS_ADDRESS=unix:path=$BUS_SOCK systemctl --user daemon-reload" >/dev/null 2>&1 || true
+                    su -s /bin/sh "$TARGET_USER" -c \
+                        "XDG_RUNTIME_DIR=/run/user/$USER_UID DBUS_SESSION_BUS_ADDRESS=unix:path=$BUS_SOCK systemctl --user is-enabled clipstack.service >/dev/null 2>&1 && XDG_RUNTIME_DIR=/run/user/$USER_UID DBUS_SESSION_BUS_ADDRESS=unix:path=$BUS_SOCK systemctl --user restart clipstack.service" >/dev/null 2>&1 || true
                 fi
             fi
         fi

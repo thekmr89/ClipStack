@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 import json
 import logging
-import os
 import sys
 
 import gi
@@ -108,8 +107,8 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.setup_hotkey:
         settings = load_settings()
-        ok = apply_gnome_hotkey(settings, executable=os.path.abspath(sys.argv[0]))
-        sync_autostart(settings.autostart, executable=os.path.abspath(sys.argv[0]))
+        ok = apply_gnome_hotkey(settings)
+        sync_autostart(settings.autostart)
         return 0 if ok else 1
 
     if args.remove_hotkey:

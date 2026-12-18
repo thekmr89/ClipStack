@@ -61,8 +61,8 @@ Description: Win+V style clipboard history manager for Ubuntu GNOME
  ClipStack is an event-driven GTK4/Libadwaita clipboard history manager
  supporting both X11 and Wayland GNOME sessions. It captures text, images,
  and file-path lists in a local SQLite store (0600 permissions), supports
- pinning, instant search, password-manager filtering, and Super+V global
- shortcut activation.
+ pinning, instant search, password-manager filtering, and customizable
+ global shortcut activation (default: Alt+V).
 EOF
 
 install -m 0644 "$ROOT_DIR/debian/conffiles" "$STAGE_DIR/DEBIAN/conffiles"

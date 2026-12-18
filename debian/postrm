@@ -4,26 +4,136 @@ set -e
 EXT_UUID="clipstack-bridge@clipstack.local"
 EXT_DST="/usr/share/gnome-shell/extensions/$EXT_UUID"
 
+resolve_desktop_user() {
+    if [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != "root" ]; then
+        printf '%s\n' "$SUDO_USER"
+        return 0
+    fi
+    if [ -n "${PKEXEC_UID:-}" ] && [ "$PKEXEC_UID" != "0" ]; then
+        id -nu "$PKEXEC_UID" 2>/dev/null || true
+        return 0
+    fi
+    return 0
+}
+
+emit_cleanup_python() {
+    cat <<'PYEOF'
+import ast
+import json
+import os
+import subprocess
+from pathlib import Path
+
+MEDIA_KEYS = "org.gnome.settings-daemon.plugins.media-keys"
+CUSTOM_KB = "org.gnome.settings-daemon.plugins.media-keys.custom-keybinding"
+CLIPSTACK_PATH = "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/clipstack/"
+SHELL_KB = "org.gnome.shell.keybindings"
+
+
+def run_gs(args):
+    res = subprocess.run(["gsettings", *args], capture_output=True, text=True, check=False)
+    return res.stdout.strip() if res.returncode == 0 else ""
+
+
+def parse_list(raw):
+    if not raw or raw == "@as []":
+        return []
+    cleaned = raw.removeprefix("@as ").strip()
+    try:
+        val = ast.literal_eval(cleaned)
+        if isinstance(val, (list, tuple)):
+            return [str(x) for x in val]
+    except Exception:
+        pass
+    return []
+
+
+def parse_str(raw):
+    if not raw:
+        return ""
+    cleaned = raw.removeprefix("@s ").strip()
+    try:
+        val = ast.literal_eval(cleaned)
+        if isinstance(val, str):
+            return val
+    except Exception:
+        pass
+    return cleaned.strip("'\"")
+
+
+def fmt_list(items):
+    if not items:
+        return "@as []"
+    return "[" + ", ".join("'" + s.replace("'", "\\'") + "'" for s in items) + "]"
+
+
+kb_list = parse_list(run_gs(["get", MEDIA_KEYS, "custom-keybindings"]))
+kept = []
+removed = []
+for path in kb_list:
+    sub = f"{CUSTOM_KB}:{path}"
+    name = parse_str(run_gs(["get", sub, "name"]))
+    cmd = parse_str(run_gs(["get", sub, "command"]))
+    if (
+        path == CLIPSTACK_PATH
+        or name.strip().lower().startswith("clipstack")
+        or "clipstack" in cmd.lower()
+    ):
+        removed.append(path)
+    else:
+        kept.append(path)
+
+if removed or kept != kb_list:
+    run_gs(["set", MEDIA_KEYS, "custom-keybindings", fmt_list(kept)])
+
+for path in set([CLIPSTACK_PATH, *removed]):
+    sub = f"{CUSTOM_KB}:{path}"
+    for key in ("name", "command", "binding"):
+        run_gs(["reset", sub, key])
+
+cfg_path = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "clipstack" / "settings.json"
+restored = False
+if cfg_path.exists():
+    try:
+        data = json.loads(cfg_path.read_text(encoding="utf-8"))
+        prev = data.get("previous_message_tray_binding")
+        if isinstance(prev, list):
+            run_gs(["set", SHELL_KB, "toggle-message-tray", fmt_list([str(x) for x in prev])])
+            restored = True
+    except Exception:
+        pass
+if not restored:
+    tray = parse_list(run_gs(["get", SHELL_KB, "toggle-message-tray"]))
+    if tray == ["<Super>m"]:
+        run_gs(["reset", SHELL_KB, "toggle-message-tray"])
+PYEOF
+}
+
 case "$1" in
     purge)
-        rm -rf "$EXT_DST"
-        if command -v systemctl >/dev/null 2>&1; then
-            systemctl --global disable clipstack.service >/dev/null 2>&1 || true
+        if [ "$(id -u)" -eq 0 ]; then
+            rm -rf "$EXT_DST"
+            if command -v systemctl >/dev/null 2>&1; then
+                systemctl --global disable clipstack.service >/dev/null 2>&1 || true
+            fi
         fi
-        if [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != "root" ]; then
-            USER_UID=$(id -u "$SUDO_USER" 2>/dev/null || true)
-            USER_HOME=$(getent passwd "$SUDO_USER" | cut -d: -f6)
-            BUS_SOCK="/run/user/$USER_UID/bus"
-            if [ -n "$USER_UID" ] && [ -S "$BUS_SOCK" ]; then
-                # Restore Super+V notification tray binding & remove custom keybinding
-                su -s /bin/sh "$SUDO_USER" -c \
-                    "DBUS_SESSION_BUS_ADDRESS=unix:path=$BUS_SOCK gsettings reset org.gnome.shell.keybindings toggle-message-tray" >/dev/null 2>&1 || true
-                su -s /bin/sh "$SUDO_USER" -c \
-                    "DBUS_SESSION_BUS_ADDRESS=unix:path=$BUS_SOCK gsettings set org.gnome.settings-daemon.plugins.media-keys custom-keybindings '@as []'" >/dev/null 2>&1 || true
+        if [ "$(id -u)" -eq 0 ]; then
+            TARGET_USER=$(resolve_desktop_user)
+            if [ -n "$TARGET_USER" ] && [ "$TARGET_USER" != "root" ]; then
+                USER_UID=$(id -u "$TARGET_USER" 2>/dev/null || true)
+                USER_HOME=$(getent passwd "$TARGET_USER" | cut -d: -f6)
+                BUS_SOCK="/run/user/$USER_UID/bus"
+                if [ -n "$USER_UID" ] && [ -S "$BUS_SOCK" ] && command -v python3 >/dev/null 2>&1 && command -v gsettings >/dev/null 2>&1; then
+                    emit_cleanup_python | su -s /bin/sh "$TARGET_USER" -c \
+                        "XDG_RUNTIME_DIR=/run/user/$USER_UID DBUS_SESSION_BUS_ADDRESS=unix:path=$BUS_SOCK python3 -" >/dev/null 2>&1 || true
+                fi
+                if [ -n "$USER_HOME" ]; then
+                    rm -f "$USER_HOME/.config/autostart/clipstack.desktop"
+                fi
             fi
-            if [ -n "$USER_HOME" ]; then
-                rm -f "$USER_HOME/.config/autostart/clipstack.desktop"
-            fi
+        elif [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ] && command -v python3 >/dev/null 2>&1 && command -v gsettings >/dev/null 2>&1; then
+            emit_cleanup_python | python3 - >/dev/null 2>&1 || true
+            rm -f "${XDG_CONFIG_HOME:-$HOME/.config}/autostart/clipstack.desktop"
         fi
         ;;
 esac

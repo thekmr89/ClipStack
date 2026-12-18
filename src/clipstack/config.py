@@ -12,6 +12,8 @@ from clipstack import APP_NAME
 
 logger = logging.getLogger(__name__)
 
+DEFAULT_SHORTCUT = "<Alt>v"
+
 DEFAULT_EXCLUDED_APPS = [
     "keepassxc",
     "bitwarden",
@@ -53,7 +55,7 @@ def get_config_path() -> Path:
 class Settings:
     """User-configurable ClipStack settings."""
 
-    shortcut: str = "<Super>v"
+    shortcut: str = DEFAULT_SHORTCUT
     max_history: int = 50
     max_item_bytes: int = 5 * 1024 * 1024
     capture_images: bool = True
@@ -70,7 +72,7 @@ class Settings:
         theme = self.theme if self.theme in {"system", "light", "dark"} else "system"
         max_history = max(5, min(500, int(self.max_history)))
         max_item_bytes = max(64 * 1024, min(50 * 1024 * 1024, int(self.max_item_bytes)))
-        shortcut = (self.shortcut or "<Super>v").strip()
+        shortcut = (self.shortcut or DEFAULT_SHORTCUT).strip()
         excluded = [str(x).strip().lower() for x in self.excluded_apps if str(x).strip()]
         return Settings(
             shortcut=shortcut,

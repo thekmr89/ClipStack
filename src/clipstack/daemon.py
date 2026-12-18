@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import logging
 import signal
-import sys
 
 import gi
 
@@ -20,7 +19,12 @@ from clipstack.clipboard import (  # noqa: E402
     create_clipboard_backend,
 )
 from clipstack.config import Settings, get_config_path, load_settings, save_settings  # noqa: E402
-from clipstack.hotkey import apply_gnome_hotkey, sync_autostart  # noqa: E402
+from clipstack.hotkey import (  # noqa: E402
+    apply_gnome_hotkey,
+    repair_autostart_if_needed,
+    repair_gnome_hotkey_if_needed,
+    sync_autostart,
+)
 from clipstack.storage import ClipboardItem, ClipboardStore  # noqa: E402
 from clipstack.ui import ClipboardPopupWindow, SettingsWindow, apply_theme_preference  # noqa: E402
 
@@ -106,11 +110,13 @@ class ClipStackApplication(Adw.Application):
         self._backend = create_clipboard_backend(lambda: self._settings)
         self._backend.start(self._on_clipboard_capture)
 
-        # Ensure GNOME custom keybinding is registered on first run
+        # Ensure GNOME custom keybinding is registered on first run, and repair stale entries on upgrade
         if not get_config_path().exists():
-            exe = sys.argv[0] if sys.argv else None
-            apply_gnome_hotkey(self._settings, executable=exe, persist_settings=True)
-            sync_autostart(self._settings.autostart, executable=exe)
+            apply_gnome_hotkey(self._settings, persist_settings=True)
+            sync_autostart(self._settings.autostart)
+        else:
+            repair_gnome_hotkey_if_needed(self._settings)
+            repair_autostart_if_needed(self._settings.autostart)
 
         for sig in (signal.SIGINT, signal.SIGTERM):
             GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, sig, self._on_unix_signal)
@@ -307,9 +313,7 @@ class ClipStackApplication(Adw.Application):
             self._store.prune_to_limit(self._settings.max_history)
 
         if self._settings.shortcut != old.shortcut:
-            exe = sys.argv[0] if sys.argv else None
-            apply_gnome_hotkey(self._settings, executable=exe, persist_settings=True)
+            apply_gnome_hotkey(self._settings, persist_settings=True)
 
         if self._settings.autostart != old.autostart:
-            exe = sys.argv[0] if sys.argv else None
-            sync_autostart(self._settings.autostart, executable=exe)
+            sync_autostart(self._settings.autostart)

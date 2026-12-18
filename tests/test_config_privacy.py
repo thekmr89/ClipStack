@@ -28,7 +28,7 @@ def test_load_corrupt_settings_returns_defaults(tmp_path: Path) -> None:
     cfg.write_text("{broken json", encoding="utf-8")
     loaded = load_settings(cfg)
     assert loaded.max_history == 50
-    assert loaded.shortcut == "<Super>v"
+    assert loaded.shortcut == "<Alt>v"
 
 
 def test_sensitive_mime_detection() -> None:
