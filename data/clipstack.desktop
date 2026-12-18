@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=ClipStack
+GenericName=Clipboard History Manager
+Comment=Win+V style clipboard history manager for Ubuntu GNOME
+Exec=/usr/bin/clipstack --toggle
+Icon=clipstack
+Terminal=false
+Categories=Utility;GTK;
+Keywords=clipboard;history;paste;copy;
+StartupNotify=false
+X-GNOME-UsesNotifications=true

@@ -1,0 +1,26 @@
+Source: clipstack
+Section: utils
+Priority: optional
+Maintainer: ClipStack Maintainers <maintainers@clipstack.local>
+Build-Depends: debhelper-compat (= 13), python3 (>= 3.10)
+Standards-Version: 4.6.2
+Rules-Requires-Root: no
+
+Package: clipstack
+Architecture: all
+Depends: ${misc:Depends},
+         python3 (>= 3.10),
+         python3-gi,
+         gir1.2-gtk-4.0,
+         gir1.2-adw-1,
+         gir1.2-pango-1.0,
+         libx11-6,
+         xdotool,
+         x11-utils
+Recommends: wl-clipboard, ydotool
+Description: Win+V style clipboard history manager for Ubuntu GNOME
+ ClipStack is an event-driven GTK4/Libadwaita clipboard history manager
+ supporting both X11 and Wayland GNOME sessions. It captures text, images,
+ and file-path lists in a local SQLite store (0600 permissions), supports
+ pinning, instant search, password-manager filtering, and Super+V global
+ shortcut activation.

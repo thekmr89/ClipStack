@@ -1,0 +1,63 @@
+.TH CLIPSTACK 1 "December 2026" "clipstack 0.1.0" "User Commands"
+.SH NAME
+clipstack \- Win+V style clipboard history manager for Ubuntu GNOME
+.SH SYNOPSIS
+.B clipstack
+[\fIOPTIONS\fR]
+.SH DESCRIPTION
+.B clipstack
+is a lightweight, event-driven GTK4/Libadwaita clipboard history manager for Ubuntu GNOME
+(X11 and Wayland). It captures text, images, and copied file lists in a local SQLite
+database (\fI~/.local/share/clipstack/history.db\fR, permissions 0600) and opens a compact,
+keyboard-first popup via a global shortcut (default: \fBSuper+V\fR).
+.SH OPTIONS
+.TP
+.B \-\-daemon, \-d
+Run the background clipboard monitoring daemon.
+.TP
+.B \-\-toggle, \-t
+Toggle the clipboard history popup on the running daemon.
+.TP
+.B \-\-show
+Show the clipboard history popup.
+.TP
+.B \-\-hide
+Hide the clipboard history popup.
+.TP
+.B \-\-settings, \-s
+Open the ClipStack settings window.
+.TP
+.B \-\-status
+Print daemon, session, and history statistics as JSON.
+.TP
+.B \-\-setup\-hotkey
+Register the GNOME custom keybinding and user autostart.
+.TP
+.B \-\-remove\-hotkey
+Remove the GNOME custom keybinding and restore default bindings.
+.TP
+.B \-\-quit, \-q
+Stop the running daemon cleanly.
+.SH KEYBOARD SHORTCUTS
+.TP
+.B Up / Down
+Navigate clipboard items.
+.TP
+.B Enter
+Copy selected item to clipboard and paste (or notify on Wayland).
+.TP
+.B Ctrl+P
+Pin or unpin the selected item.
+.TP
+.B Delete
+Delete the selected item.
+.TP
+.B Esc
+Close the popup.
+.SH PRIVACY
+Entries marked with \fBx\-kde\-passwordManagerHint\fR or copied from excluded applications
+are ignored. History is stored unencrypted locally with 0600 permissions.
+.SH FILES
+.I ~/.local/share/clipstack/history.db
+.br
+.I ~/.config/clipstack/settings.json

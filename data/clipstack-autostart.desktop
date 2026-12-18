@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=ClipStack Daemon
+Comment=Win+V style clipboard history background monitor
+Exec=/usr/bin/clipstack --daemon
+Icon=clipstack
+Terminal=false
+Categories=Utility;
+X-GNOME-Autostart-enabled=true
+X-GNOME-Autostart-Delay=1
+OnlyShowIn=GNOME;

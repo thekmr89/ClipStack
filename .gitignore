@@ -1,0 +1,48 @@
+# Python caches & packaging
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+build/
+dist/
+
+# Virtual environments
+.venv/
+venv/
+ENV/
+env/
+
+# Test & lint caches
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# Debian packaging build artifacts
+*.deb
+*.ddeb
+*.buildinfo
+*.changes
+*.dsc
+*.tar.*
+debian/.debhelper/
+debian/*.debhelper
+debian/files
+debian/*.log
+debian/*.substvars
+debian/debhelper-build-stamp
+debian/clipstack/
+
+# Local runtime / clipboard data / editor files
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+.env
+*.swp
+*.swo
+*~
+.DS_Store

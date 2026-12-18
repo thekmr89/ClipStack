@@ -1,0 +1,4 @@
+#!/bin/sh
+set -eu
+export PYTHONPATH="/usr/lib/clipstack${PYTHONPATH:+:$PYTHONPATH}"
+exec python3 -m clipstack.cli "$@"

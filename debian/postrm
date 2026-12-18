@@ -1,0 +1,32 @@
+#!/bin/sh
+set -e
+
+EXT_UUID="clipstack-bridge@clipstack.local"
+EXT_DST="/usr/share/gnome-shell/extensions/$EXT_UUID"
+
+case "$1" in
+    purge)
+        rm -rf "$EXT_DST"
+        if command -v systemctl >/dev/null 2>&1; then
+            systemctl --global disable clipstack.service >/dev/null 2>&1 || true
+        fi
+        if [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != "root" ]; then
+            USER_UID=$(id -u "$SUDO_USER" 2>/dev/null || true)
+            USER_HOME=$(getent passwd "$SUDO_USER" | cut -d: -f6)
+            BUS_SOCK="/run/user/$USER_UID/bus"
+            if [ -n "$USER_UID" ] && [ -S "$BUS_SOCK" ]; then
+                # Restore Super+V notification tray binding & remove custom keybinding
+                su -s /bin/sh "$SUDO_USER" -c \
+                    "DBUS_SESSION_BUS_ADDRESS=unix:path=$BUS_SOCK gsettings reset org.gnome.shell.keybindings toggle-message-tray" >/dev/null 2>&1 || true
+                su -s /bin/sh "$SUDO_USER" -c \
+                    "DBUS_SESSION_BUS_ADDRESS=unix:path=$BUS_SOCK gsettings set org.gnome.settings-daemon.plugins.media-keys custom-keybindings '@as []'" >/dev/null 2>&1 || true
+            fi
+            if [ -n "$USER_HOME" ]; then
+                rm -f "$USER_HOME/.config/autostart/clipstack.desktop"
+            fi
+        fi
+        ;;
+esac
+
+#DEBHELPER#
+exit 0

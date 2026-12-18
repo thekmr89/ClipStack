@@ -1,0 +1,51 @@
+#!/bin/sh
+set -e
+
+EXT_UUID="clipstack-bridge@clipstack.local"
+EXT_SRC="/usr/share/clipstack/gnome-extension/$EXT_UUID"
+EXT_DST="/usr/share/gnome-shell/extensions/$EXT_UUID"
+
+case "$1" in
+    configure)
+        # Install matching GNOME Shell extension version (42-44 legacy vs 45+ ESM)
+        if [ -d "$EXT_SRC" ]; then
+            mkdir -p "$EXT_DST"
+            cp -f "$EXT_SRC/metadata.json" "$EXT_DST/metadata.json"
+            SHELL_MAJOR=46
+            if command -v gnome-shell >/dev/null 2>&1; then
+                SHELL_MAJOR=$(gnome-shell --version 2>/dev/null | sed -n 's/.* \([0-9][0-9]*\).*/\1/p' | head -n1 || echo 46)
+            fi
+            if [ -n "$SHELL_MAJOR" ] && [ "$SHELL_MAJOR" -lt 45 ] 2>/dev/null; then
+                cp -f "$EXT_SRC/extension-legacy.js" "$EXT_DST/extension.js"
+            else
+                cp -f "$EXT_SRC/extension.js" "$EXT_DST/extension.js"
+            fi
+            chmod 0644 "$EXT_DST/metadata.json" "$EXT_DST/extension.js"
+        fi
+
+        if command -v systemctl >/dev/null 2>&1; then
+            systemctl --global enable clipstack.service >/dev/null 2>&1 || true
+        fi
+
+        if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+            gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor >/dev/null 2>&1 || true
+        fi
+
+        # If installed from a desktop user session via sudo, configure hotkey & extension now
+        if [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != "root" ]; then
+            USER_UID=$(id -u "$SUDO_USER" 2>/dev/null || true)
+            BUS_SOCK="/run/user/$USER_UID/bus"
+            if [ -n "$USER_UID" ] && [ -S "$BUS_SOCK" ]; then
+                su -s /bin/sh "$SUDO_USER" -c \
+                    "DBUS_SESSION_BUS_ADDRESS=unix:path=$BUS_SOCK /usr/bin/clipstack --setup-hotkey" >/dev/null 2>&1 || true
+                if command -v gnome-extensions >/dev/null 2>&1; then
+                    su -s /bin/sh "$SUDO_USER" -c \
+                        "DBUS_SESSION_BUS_ADDRESS=unix:path=$BUS_SOCK gnome-extensions enable $EXT_UUID" >/dev/null 2>&1 || true
+                fi
+            fi
+        fi
+        ;;
+esac
+
+#DEBHELPER#
+exit 0

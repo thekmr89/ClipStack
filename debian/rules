@@ -1,0 +1,24 @@
+#!/usr/bin/make -f
+
+%:
+	dh $@
+
+override_dh_auto_install:
+	install -d debian/clipstack/usr/lib/clipstack
+	cp -r src/clipstack debian/clipstack/usr/lib/clipstack/
+	install -d debian/clipstack/usr/bin
+	install -m 0755 scripts/clipstack-launcher debian/clipstack/usr/bin/clipstack
+	install -d debian/clipstack/usr/share/applications
+	install -m 0644 data/clipstack.desktop debian/clipstack/usr/share/applications/clipstack.desktop
+	install -d debian/clipstack/etc/xdg/autostart
+	install -m 0644 data/clipstack-autostart.desktop debian/clipstack/etc/xdg/autostart/clipstack.desktop
+	install -d debian/clipstack/usr/share/icons/hicolor/scalable/apps
+	install -m 0644 data/clipstack.svg debian/clipstack/usr/share/icons/hicolor/scalable/apps/clipstack.svg
+	install -d debian/clipstack/usr/lib/systemd/user
+	install -m 0644 data/clipstack.service debian/clipstack/usr/lib/systemd/user/clipstack.service
+	install -d debian/clipstack/usr/share/clipstack/gnome-extension/clipstack-bridge@clipstack.local
+	install -m 0644 gnome-extension/clipstack-bridge@clipstack.local/* \
+		debian/clipstack/usr/share/clipstack/gnome-extension/clipstack-bridge@clipstack.local/
+
+override_dh_installman:
+	dh_installman data/clipstack.1

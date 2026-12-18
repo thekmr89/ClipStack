@@ -1,0 +1,7 @@
+clipstack (0.1.0-1) noble; urgency=medium
+
+  * Initial release: GTK4/Libadwaita clipboard history daemon, popup UI,
+    settings dialog, X11 XFixes + Wayland GNOME Shell D-Bus bridge,
+    SQLite storage with migrations, privacy filters, and Super+V hotkey.
+
+ -- ClipStack Maintainers <maintainers@clipstack.local>  Thu, 03 Dec 2026 18:30:00 +0530

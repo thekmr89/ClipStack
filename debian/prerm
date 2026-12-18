@@ -1,0 +1,27 @@
+#!/bin/sh
+set -e
+
+EXT_UUID="clipstack-bridge@clipstack.local"
+
+case "$1" in
+    remove|upgrade|deconfigure)
+        if [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != "root" ]; then
+            USER_UID=$(id -u "$SUDO_USER" 2>/dev/null || true)
+            BUS_SOCK="/run/user/$USER_UID/bus"
+            if [ -n "$USER_UID" ] && [ -S "$BUS_SOCK" ]; then
+                su -s /bin/sh "$SUDO_USER" -c \
+                    "DBUS_SESSION_BUS_ADDRESS=unix:path=$BUS_SOCK /usr/bin/clipstack --quit" >/dev/null 2>&1 || true
+                if [ "$1" = "remove" ] && command -v gnome-extensions >/dev/null 2>&1; then
+                    su -s /bin/sh "$SUDO_USER" -c \
+                        "DBUS_SESSION_BUS_ADDRESS=unix:path=$BUS_SOCK gnome-extensions disable $EXT_UUID" >/dev/null 2>&1 || true
+                fi
+            fi
+        fi
+        if [ "$1" = "remove" ] && command -v systemctl >/dev/null 2>&1; then
+            systemctl --global disable clipstack.service >/dev/null 2>&1 || true
+        fi
+        ;;
+esac
+
+#DEBHELPER#
+exit 0
