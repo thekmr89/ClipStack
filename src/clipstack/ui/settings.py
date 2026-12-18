@@ -11,8 +11,13 @@ gi.require_version("Gdk", "4.0")
 gi.require_version("Gtk", "4.0")
 from gi.repository import Adw, Gdk, Gtk  # noqa: E402
 
-from clipstack.config import Settings  # noqa: E402
-from clipstack.hotkey import format_shortcut_human  # noqa: E402
+from clipstack.config import DEFAULT_SHORTCUT, Settings  # noqa: E402
+from clipstack.hotkey import (  # noqa: E402
+    ShortcutConflict,
+    find_gnome_shortcut_conflicts,
+    format_shortcut_human,
+    validate_and_normalize_shortcut,
+)
 
 _MODIFIER_KEYS = frozenset(
     {
@@ -32,27 +37,56 @@ _MODIFIER_KEYS = frozenset(
 )
 
 
+def _format_conflict_summary(conflicts: list[ShortcutConflict]) -> str:
+    names = ", ".join(c.description for c in conflicts[:2])
+    if len(conflicts) > 2:
+        names += f" (+{len(conflicts) - 2} more)"
+    return names
+
+
 class ShortcutCaptureDialog(Adw.MessageDialog):
-    """Modal dialog that listens for a single key combination."""
+    """Modal key-capture widget that validates and checks GNOME shortcut conflicts."""
 
     def __init__(
         self,
         parent: Gtk.Window,
         current_shortcut: str,
-        on_captured: Callable[[str], None],
+        on_captured: Callable[[str, list[ShortcutConflict]], None],
     ) -> None:
         super().__init__(
             transient_for=parent,
             heading="Press New Shortcut",
             body=(
-                f"Current: {format_shortcut_human(current_shortcut)}\n\n"
-                "Press a key combination (e.g. Super+V or Ctrl+Alt+V), or Esc to cancel."
+                f"Current: {format_shortcut_human(current_shortcut)}\n"
+                "Press a key combination (e.g. Ctrl+Alt+V or Alt+V), or Esc to cancel."
             ),
         )
         self._on_captured = on_captured
+        self._pending_accel: str | None = None
+        self._pending_conflicts: list[ShortcutConflict] = []
+
         self.add_response("cancel", "Cancel")
-        self.add_response("reset", "Reset to Super+V")
+        self.add_response("reset", "Reset to default (Alt+V)")
+        self.add_response("apply", "Apply Anyway")
+        self.set_response_enabled("apply", False)
+        self.set_response_appearance("apply", Adw.ResponseAppearance.SUGGESTED)
         self.connect("response", self._on_response)
+
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        box.set_margin_top(6)
+
+        self._preview_label = Gtk.ShortcutLabel(accelerator=current_shortcut)
+        self._preview_label.set_halign(Gtk.Align.CENTER)
+        box.append(self._preview_label)
+
+        self._feedback_label = Gtk.Label(
+            label="Waiting for key combination…",
+            xalign=0.5,
+            wrap=True,
+        )
+        self._feedback_label.add_css_class("dim-label")
+        box.append(self._feedback_label)
+        self.set_extra_child(box)
 
         ctrl = Gtk.EventControllerKey()
         ctrl.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
@@ -61,7 +95,19 @@ class ShortcutCaptureDialog(Adw.MessageDialog):
 
     def _on_response(self, _dlg: Adw.MessageDialog, response: str) -> None:
         if response == "reset":
-            self._on_captured("<Super>v")
+            conflicts = find_gnome_shortcut_conflicts(DEFAULT_SHORTCUT)
+            self._on_captured(DEFAULT_SHORTCUT, conflicts)
+        elif response == "apply" and self._pending_accel is not None:
+            self._on_captured(self._pending_accel, self._pending_conflicts)
+
+    def _set_feedback(self, message: str, *, is_warning: bool = False) -> None:
+        self._feedback_label.set_text(message)
+        if is_warning:
+            self._feedback_label.remove_css_class("dim-label")
+            self._feedback_label.add_css_class("warning")
+        else:
+            self._feedback_label.remove_css_class("warning")
+            self._feedback_label.add_css_class("dim-label")
 
     def _on_key_pressed(
         self,
@@ -70,19 +116,38 @@ class ShortcutCaptureDialog(Adw.MessageDialog):
         _keycode: int,
         state: Gdk.ModifierType,
     ) -> bool:
-        if keyval == Gdk.KEY_Escape:
+        mods = state & Gtk.accelerator_get_default_mod_mask()
+        if keyval == Gdk.KEY_Escape and not mods:
             self.close()
             return True
         if keyval in _MODIFIER_KEYS:
             return True
 
-        mods = state & Gtk.accelerator_get_default_mod_mask()
-        if not mods:
+        raw_accel = Gtk.accelerator_name(keyval, mods)
+        try:
+            normalized = validate_and_normalize_shortcut(raw_accel)
+        except ValueError as exc:
+            self._pending_accel = None
+            self._pending_conflicts = []
+            self.set_response_enabled("apply", False)
+            self._set_feedback(str(exc), is_warning=True)
             return True
-        accel = Gtk.accelerator_name(keyval, mods)
-        if accel:
-            self._on_captured(accel)
-            self.close()
+
+        conflicts = find_gnome_shortcut_conflicts(normalized)
+        self._preview_label.set_accelerator(normalized)
+        if conflicts:
+            self._pending_accel = normalized
+            self._pending_conflicts = conflicts
+            self.set_response_enabled("apply", True)
+            self._set_feedback(
+                f"Warning: {format_shortcut_human(normalized)} conflicts with "
+                f"{_format_conflict_summary(conflicts)}. Press another combo or click Apply Anyway.",
+                is_warning=True,
+            )
+            return True
+
+        self._on_captured(normalized, [])
+        self.close()
         return True
 
 
@@ -98,7 +163,7 @@ class SettingsWindow(Adw.PreferencesWindow):
         get_backend_status: Callable[[], dict[str, object]],
     ) -> None:
         super().__init__(application=application, title="ClipStack Settings")
-        self.set_default_size(520, 580)
+        self.set_default_size(600, 620)
         self._get_settings = get_settings
         self._on_save = on_save
         self._loading = True
@@ -109,20 +174,48 @@ class SettingsWindow(Adw.PreferencesWindow):
         self.add(general_page)
 
         # Shortcut group
-        shortcut_group = Adw.PreferencesGroup(title="Global Shortcut")
+        shortcut_group = Adw.PreferencesGroup(
+            title="Shortcut",
+            description=(
+                "Note: Alt+V is used as a menu shortcut by some apps (e.g. the View menu), "
+                "so you can switch to another shortcut if it conflicts."
+            ),
+        )
         self._shortcut_row = Adw.ActionRow(
-            title="Open Clipboard History",
+            title="Shortcut",
             subtitle=format_shortcut_human(settings.shortcut),
         )
+        shortcut_actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        shortcut_actions.set_valign(Gtk.Align.CENTER)
+
+        self._shortcut_label = Gtk.ShortcutLabel(accelerator=settings.shortcut)
+        self._shortcut_label.set_valign(Gtk.Align.CENTER)
+        shortcut_actions.append(self._shortcut_label)
+
         change_btn = Gtk.Button(label="Change…")
         change_btn.set_valign(Gtk.Align.CENTER)
         change_btn.connect("clicked", self._on_change_shortcut)
-        self._shortcut_row.add_suffix(change_btn)
+        shortcut_actions.append(change_btn)
+
+        self._reset_shortcut_btn = Gtk.Button(label="Reset to default (Alt+V)")
+        self._reset_shortcut_btn.set_valign(Gtk.Align.CENTER)
+        self._reset_shortcut_btn.set_sensitive(settings.shortcut != DEFAULT_SHORTCUT)
+        self._reset_shortcut_btn.connect("clicked", self._on_reset_shortcut)
+        shortcut_actions.append(self._reset_shortcut_btn)
+
+        self._shortcut_row.add_suffix(shortcut_actions)
         shortcut_group.add(self._shortcut_row)
+
+        self._conflict_row = Adw.ActionRow(title="GNOME Shortcut Conflict")
+        self._conflict_row.add_prefix(Gtk.Image.new_from_icon_name("dialog-warning-symbolic"))
+        self._conflict_row.add_css_class("warning")
+        self._conflict_row.set_visible(False)
+        shortcut_group.add(self._conflict_row)
+
         general_page.add(shortcut_group)
 
         # History & Behavior group
-        hist_group = Adw.PreferencesGroup(title="History & Behavior")
+        hist_group = Adw.PreferencesGroup(title="History &amp; Behavior")
 
         self._max_history_row = Adw.SpinRow.new_with_range(5, 500, 5)
         self._max_history_row.set_title("Maximum history items")
@@ -204,16 +297,46 @@ class SettingsWindow(Adw.PreferencesWindow):
         privacy_page.add(diag_group)
 
         self._loading = False
+        self._refresh_conflict_warning(
+            settings.shortcut,
+            find_gnome_shortcut_conflicts(settings.shortcut),
+        )
+
+    def _refresh_conflict_warning(self, accel: str, conflicts: list[ShortcutConflict]) -> None:
+        if conflicts:
+            self._conflict_row.set_subtitle(
+                f"{format_shortcut_human(accel)} conflicts with {_format_conflict_summary(conflicts)}"
+            )
+            self._conflict_row.set_visible(True)
+        else:
+            self._conflict_row.set_visible(False)
+
+    def sync_shortcut_display(self, accel: str) -> None:
+        """Refresh displayed shortcut and conflict warning when updated externally."""
+        self._shortcut_row.set_subtitle(format_shortcut_human(accel))
+        self._shortcut_label.set_accelerator(accel)
+        self._reset_shortcut_btn.set_sensitive(accel != DEFAULT_SHORTCUT)
+        self._refresh_conflict_warning(accel, find_gnome_shortcut_conflicts(accel))
+
+    def _apply_shortcut_ui(self, accel: str, conflicts: list[ShortcutConflict]) -> None:
+        self._shortcut_row.set_subtitle(format_shortcut_human(accel))
+        self._shortcut_label.set_accelerator(accel)
+        self._reset_shortcut_btn.set_sensitive(accel != DEFAULT_SHORTCUT)
+        self._refresh_conflict_warning(accel, conflicts)
+        self._save_current(shortcut_override=accel)
+        msg = f"Shortcut updated to {format_shortcut_human(accel)}"
+        if conflicts:
+            msg += " (conflicts with GNOME shortcut)"
+        self.add_toast(Adw.Toast.new(msg))
 
     def _on_change_shortcut(self, _btn: Gtk.Button) -> None:
         current = self._get_settings().shortcut
-
-        def _captured(accel: str) -> None:
-            self._shortcut_row.set_subtitle(format_shortcut_human(accel))
-            self._save_current(shortcut_override=accel)
-
-        dlg = ShortcutCaptureDialog(self, current, _captured)
+        dlg = ShortcutCaptureDialog(self, current, self._apply_shortcut_ui)
         dlg.present()
+
+    def _on_reset_shortcut(self, _btn: Gtk.Button) -> None:
+        conflicts = find_gnome_shortcut_conflicts(DEFAULT_SHORTCUT)
+        self._apply_shortcut_ui(DEFAULT_SHORTCUT, conflicts)
 
     def _save_current(self, shortcut_override: str | None = None) -> None:
         if self._loading:

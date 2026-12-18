@@ -97,6 +97,14 @@ class ClipStackApplication(Adw.Application):
             "Quit running ClipStack daemon",
             None,
         )
+        self.add_main_option(
+            "reload-settings",
+            0,
+            GLib.OptionFlags.NONE,
+            GLib.OptionArg.NONE,
+            "Reload settings from disk",
+            None,
+        )
 
     def do_startup(self) -> None:
         Adw.Application.do_startup(self)
@@ -146,6 +154,9 @@ class ClipStackApplication(Adw.Application):
 
         if opts.contains("quit"):
             self.quit()
+            return 0
+        if opts.contains("reload-settings"):
+            self._reload_settings()
             return 0
         if opts.contains("settings"):
             self._open_settings()
@@ -211,7 +222,14 @@ class ClipStackApplication(Adw.Application):
         if self._popup is not None and self._popup.is_visible():
             self._popup.close_popup()
 
+    def _reload_settings(self) -> None:
+        self._settings = load_settings()
+        apply_theme_preference(self._settings.theme)
+        if self._settings_win is not None and self._settings_win.is_visible():
+            self._settings_win.sync_shortcut_display(self._settings.shortcut)
+
     def _toggle_pause(self) -> bool:
+        self._settings = load_settings()
         self._settings.paused = not self._settings.paused
         self._settings = save_settings(self._settings)
         return self._settings.paused
@@ -288,7 +306,9 @@ class ClipStackApplication(Adw.Application):
         self.send_notification("paste-hint", notif)
 
     def _open_settings(self) -> None:
+        self._settings = load_settings()
         if self._settings_win is not None and self._settings_win.is_visible():
+            self._settings_win.sync_shortcut_display(self._settings.shortcut)
             self._settings_win.present()
             return
         self._settings_win = SettingsWindow(

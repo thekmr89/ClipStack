@@ -8,9 +8,16 @@ import os
 import re
 import shutil
 import subprocess
+from dataclasses import dataclass
 from pathlib import Path
 
-from clipstack.config import DEFAULT_SHORTCUT, Settings, save_settings
+import gi
+
+gi.require_version("Gdk", "4.0")
+gi.require_version("Gtk", "4.0")
+from gi.repository import Gdk, Gtk  # noqa: E402
+
+from clipstack.config import DEFAULT_SHORTCUT, Settings, load_settings, save_settings  # noqa: E402
 
 logger = logging.getLogger(__name__)
 
@@ -20,6 +27,66 @@ CUSTOM_KB_PATH = "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindin
 CUSTOM_KB_NAME = "ClipStack Clipboard History"
 INSTALLED_LAUNCHER = "/usr/bin/clipstack"
 SHELL_KB_SCHEMA = "org.gnome.shell.keybindings"
+GNOME_KEYBINDING_SCHEMAS = (
+    "org.gnome.desktop.wm.keybindings",
+    "org.gnome.shell.keybindings",
+    "org.gnome.mutter.keybindings",
+    "org.gnome.mutter.wayland.keybindings",
+    "org.gnome.settings-daemon.plugins.media-keys",
+    "org.gnome.shell.extensions.tiling-assistant",
+    "org.gnome.shell.extensions.dash-to-dock",
+)
+
+_MODIFIER_KEYVALS = frozenset(
+    {
+        Gdk.KEY_Shift_L,
+        Gdk.KEY_Shift_R,
+        Gdk.KEY_Control_L,
+        Gdk.KEY_Control_R,
+        Gdk.KEY_Alt_L,
+        Gdk.KEY_Alt_R,
+        Gdk.KEY_Super_L,
+        Gdk.KEY_Super_R,
+        Gdk.KEY_Meta_L,
+        Gdk.KEY_Meta_R,
+        Gdk.KEY_Hyper_L,
+        Gdk.KEY_Hyper_R,
+        Gdk.KEY_Caps_Lock,
+        Gdk.KEY_Num_Lock,
+        Gdk.KEY_ISO_Level3_Shift,
+    }
+)
+
+_NON_SHIFT_MODIFIERS = (
+    Gdk.ModifierType.CONTROL_MASK
+    | Gdk.ModifierType.ALT_MASK
+    | Gdk.ModifierType.SUPER_MASK
+    | Gdk.ModifierType.META_MASK
+    | Gdk.ModifierType.HYPER_MASK
+)
+
+_PLUS_MOD_MAP = {
+    "ctrl": "<Control>",
+    "control": "<Control>",
+    "primary": "<Control>",
+    "alt": "<Alt>",
+    "mod1": "<Alt>",
+    "super": "<Super>",
+    "win": "<Super>",
+    "shift": "<Shift>",
+    "meta": "<Meta>",
+    "hyper": "<Hyper>",
+}
+
+
+@dataclass(frozen=True)
+class ShortcutConflict:
+    """Represents a conflicting GNOME shortcut found in gsettings."""
+
+    schema: str
+    key: str
+    binding: str
+    description: str
 
 
 def format_shortcut_human(accel: str) -> str:
@@ -43,6 +110,67 @@ def format_shortcut_human(accel: str) -> str:
             pretty_mods.append(mod.capitalize())
     key_str = key.upper() if len(key) == 1 else key.capitalize()
     return "+".join([*pretty_mods, key_str]) if pretty_mods else key_str
+
+
+def _preprocess_shortcut_text(raw: str) -> str:
+    text = raw.strip()
+    if not text:
+        return ""
+    text = re.sub(r"<mod1>", "<Alt>", text, flags=re.IGNORECASE)
+    if "<" not in text and "+" in text:
+        parts = [p.strip() for p in text.split("+") if p.strip()]
+        if len(parts) >= 2:
+            mods: list[str] = []
+            for part in parts[:-1]:
+                mapped = _PLUS_MOD_MAP.get(part.lower())
+                if mapped is None:
+                    return text
+                mods.append(mapped)
+            return "".join(mods) + parts[-1]
+    return text
+
+
+def shortcut_match_key(raw: str) -> tuple[int, int] | None:
+    """Parse a shortcut string into a comparable (lower_keyval, modifier_bits) tuple."""
+    candidate = _preprocess_shortcut_text(raw)
+    if not candidate:
+        return None
+    ok, keyval, mods = Gtk.accelerator_parse(candidate)
+    if not ok or keyval == 0:
+        return None
+    if keyval == Gdk.KEY_ISO_Left_Tab:
+        keyval = Gdk.KEY_Tab
+    keyval = Gdk.keyval_to_lower(keyval)
+    norm_mods = int(mods & Gtk.accelerator_get_default_mod_mask())
+    return keyval, norm_mods
+
+
+def validate_and_normalize_shortcut(raw: str) -> str:
+    """Validate a global shortcut combo and return canonical GTK/GNOME accelerator syntax."""
+    candidate = _preprocess_shortcut_text(raw)
+    if not candidate:
+        raise ValueError("Shortcut cannot be empty.")
+
+    ok, keyval, mods = Gtk.accelerator_parse(candidate)
+    if not ok or keyval == 0 or keyval in _MODIFIER_KEYVALS:
+        raise ValueError(
+            f"Invalid shortcut {raw!r}. Use a key combo like '<Alt>v' or '<Control><Alt>v'."
+        )
+
+    if keyval == Gdk.KEY_ISO_Left_Tab:
+        keyval = Gdk.KEY_Tab
+
+    mods = mods & Gtk.accelerator_get_default_mod_mask()
+    is_function_key = Gdk.KEY_F1 <= keyval <= Gdk.KEY_F12
+    if not (mods & _NON_SHIFT_MODIFIERS) and not is_function_key:
+        raise ValueError(
+            "Shortcut must include Ctrl, Alt, or Super (e.g. '<Alt>v' or '<Control><Alt>v')."
+        )
+
+    normalized = Gtk.accelerator_name(Gdk.keyval_to_lower(keyval), mods)
+    if not normalized:
+        raise ValueError(f"Could not normalize shortcut {raw!r}.")
+    return normalized
 
 
 def _run_gsettings(args: list[str]) -> str | None:
@@ -137,6 +265,86 @@ def _reset_custom_keybinding(path: str) -> None:
     sub_schema = f"{CUSTOM_KB_SCHEMA}:{path}"
     for key in ("name", "command", "binding"):
         _run_gsettings(["reset", sub_schema, key])
+
+
+def find_gnome_shortcut_conflicts(accel: str) -> list[ShortcutConflict]:
+    """Check GNOME gsettings schemas and other custom keybindings for conflicts."""
+    target_key = shortcut_match_key(accel)
+    if target_key is None or not shutil.which("gsettings"):
+        return []
+
+    schemas_raw = _run_gsettings(["list-schemas"])
+    if schemas_raw:
+        available = {line.strip() for line in schemas_raw.splitlines() if line.strip()}
+        schemas_to_check = [s for s in GNOME_KEYBINDING_SCHEMAS if s in available]
+    else:
+        schemas_to_check = list(GNOME_KEYBINDING_SCHEMAS)
+
+    conflicts: list[ShortcutConflict] = []
+    seen: set[tuple[str, str, str]] = set()
+
+    for schema in schemas_to_check:
+        listing = _run_gsettings(["list-recursively", schema])
+        if not listing:
+            continue
+        for line in listing.splitlines():
+            parts = line.split(None, 2)
+            if len(parts) != 3:
+                continue
+            _sch, key, val = parts
+            if key == "custom-keybindings" or not val.startswith("["):
+                continue
+            for binding in _parse_gsettings_str_list(val):
+                if not binding:
+                    continue
+                if shortcut_match_key(binding) == target_key:
+                    dedup_key = (schema, key, binding)
+                    if dedup_key not in seen:
+                        seen.add(dedup_key)
+                        conflicts.append(
+                            ShortcutConflict(
+                                schema=schema,
+                                key=key,
+                                binding=binding,
+                                description=f"{schema} {key}",
+                            )
+                        )
+
+    custom_raw = _run_gsettings(["get", MEDIA_KEYS_SCHEMA, "custom-keybindings"])
+    for path in _parse_gsettings_str_list(custom_raw):
+        name, command, binding = _get_custom_keybinding_fields(path)
+        if _is_clipstack_keybinding(path, name, command):
+            continue
+        if binding and shortcut_match_key(binding) == target_key:
+            dedup_key = (CUSTOM_KB_SCHEMA, path, binding)
+            if dedup_key not in seen:
+                seen.add(dedup_key)
+                label = name or path
+                conflicts.append(
+                    ShortcutConflict(
+                        schema=CUSTOM_KB_SCHEMA,
+                        key=path,
+                        binding=binding,
+                        description=f"Custom shortcut '{label}'",
+                    )
+                )
+
+    return conflicts
+
+
+def apply_shortcut_change(
+    accel: str,
+    *,
+    settings: Settings | None = None,
+) -> tuple[Settings, list[ShortcutConflict], bool]:
+    """Validate, inspect GNOME conflicts, save settings, and apply keybinding immediately."""
+    normalized = validate_and_normalize_shortcut(accel)
+    conflicts = find_gnome_shortcut_conflicts(normalized)
+    cfg = settings if settings is not None else load_settings()
+    cfg.shortcut = normalized
+    saved = save_settings(cfg)
+    ok = apply_gnome_hotkey(saved, persist_settings=True)
+    return saved, conflicts, ok
 
 
 def apply_gnome_hotkey(

@@ -1,4 +1,4 @@
-.TH CLIPSTACK 1 "December 2026" "clipstack 0.1.0" "User Commands"
+.TH CLIPSTACK 1 "December 2026" "clipstack 1.0.0" "User Commands"
 .SH NAME
 clipstack \- Win+V style clipboard history manager for Ubuntu GNOME
 .SH SYNOPSIS
@@ -9,7 +9,7 @@ clipstack \- Win+V style clipboard history manager for Ubuntu GNOME
 is a lightweight, event-driven GTK4/Libadwaita clipboard history manager for Ubuntu GNOME
 (X11 and Wayland). It captures text, images, and copied file lists in a local SQLite
 database (\fI~/.local/share/clipstack/history.db\fR, permissions 0600) and opens a compact,
-keyboard-first popup via a global shortcut (default: \fBSuper+V\fR).
+keyboard-first popup via a global shortcut (default: \fBAlt+V\fR).
 .SH OPTIONS
 .TP
 .B \-\-daemon, \-d
@@ -32,6 +32,12 @@ Print daemon, session, and history statistics as JSON.
 .TP
 .B \-\-setup\-hotkey
 Register the GNOME custom keybinding and user autostart.
+.TP
+.B \-\-set\-shortcut \fICOMBO\fR
+Validate and set the GNOME custom shortcut (e.g. \fB"<Ctrl><Alt>v"\fR).
+.TP
+.B \-\-reset\-shortcut
+Reset the GNOME custom shortcut to the default (\fB<Alt>v\fR).
 .TP
 .B \-\-remove\-hotkey
 Remove the GNOME custom keybinding and restore default bindings.
